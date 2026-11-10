@@ -161,7 +161,7 @@ class Plugin {
 	private function install_tables() {
 		global $wpdb;
 
-		$version = '1.0.8';
+		$version = '1.0.9';
 
 		$db_version = \get_option( 'pronamic_twinfield_db_version' );
 
@@ -269,6 +269,7 @@ class Plugin {
 				dispose_date DATE DEFAULT NULL,
 				net_book_value DECIMAL(15,2) DEFAULT NULL,
 				purchase_value DECIMAL(15,2) DEFAULT NULL,
+				remainder_value DECIMAL(15,2) DEFAULT NULL,
 				json LONGTEXT NOT NULL,
 				PRIMARY KEY  ( id ),
 				KEY office_id ( office_id ),
@@ -793,6 +794,7 @@ class Plugin {
 					'dispose_date'    => '%s',
 					'net_book_value'  => '%s',
 					'purchase_value'  => '%s',
+					'remainder_value' => '%s',
 					'json'            => '%s',
 				]
 			)

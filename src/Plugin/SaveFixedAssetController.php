@@ -168,14 +168,35 @@ class SaveFixedAssetController {
 
 		$fixed_assets_service = new FixedAssetsService( $client );
 
-		$fixed_assets = $fixed_assets_service->assets( $organisation->get_uuid(), $company_id )
-			->limit( 100 )
-			->fields( '*' )
-			->get();
+		$organisation_uuid = $organisation->get_uuid();
 
-		foreach ( $fixed_assets as $fixed_asset ) {
-			$this->log( \wp_json_encode( $fixed_asset ) );
+		$fixed_assets = [];
 
+		$limit  = 100;
+		$offset = 0;
+
+		do {
+			$response = $fixed_assets_service->assets( $organisation_uuid, $company_id )
+				->offset( $offset )
+				->limit( $limit )
+				->fields( '*' )
+				->get();
+
+			$fixed_assets = \array_merge( $fixed_assets, $response->items );
+
+			$offset += $limit;
+
+			$page_count = \count( $response );
+		} while ( $page_count === $limit && $offset < $response->filtered_total );
+
+		$total = \count( $fixed_assets );
+
+		$this->log( \sprintf( 'Saving %d fixed assets for office %s.', $total, $office_code ) );
+
+		$saved  = 0;
+		$failed = 0;
+
+		foreach ( $fixed_assets as $i => $fixed_asset ) {
 			$values = [
 				'code'        => $fixed_asset->code,
 				'status'      => $fixed_asset->status,
@@ -203,15 +224,92 @@ class SaveFixedAssetController {
 				$values['purchase_value'] = $fixed_asset->youngest_balances?->purchase_value;
 			}
 
-			$fixed_asset_id = $orm->update_or_create(
-				$fixed_asset,
-				[
-					'office_id'    => $office_id,
-					'twinfield_id' => $fixed_asset->id,
-				],
-				$values
+			$remainder_note = 'remainder value not requested (status ' . $fixed_asset->status . ')';
+
+			if ( 'active' === $fixed_asset->status && null !== $fixed_asset->id ) {
+				try {
+					$details = $fixed_assets_service->get_asset_details( $organisation_uuid, $company_id, $fixed_asset->id );
+
+					$remainder_value = $this->get_remainder_value( $details );
+
+					$values['remainder_value'] = $remainder_value;
+
+					$remainder_note = 'remainder value ' . ( $remainder_value ?? 'unknown' );
+				} catch ( \Exception $e ) {
+					$remainder_note = 'remainder value failed: ' . $e->getMessage();
+				}
+			}
+
+			$prefix = \sprintf(
+				'[%d/%d] Fixed asset %s (%s)',
+				$i + 1,
+				$total,
+				$fixed_asset->code,
+				$fixed_asset->description
 			);
+
+			try {
+				$orm->update_or_create(
+					$fixed_asset,
+					[
+						'office_id'    => $office_id,
+						'twinfield_id' => $fixed_asset->id,
+					],
+					$values
+				);
+
+				++$saved;
+
+				$this->log( \sprintf( '%s: saved, net book value %s, %s.', $prefix, $values['net_book_value'] ?? 'unknown', $remainder_note ) );
+			} catch ( \Exception $e ) {
+				++$failed;
+
+				$this->log( \sprintf( '%s: failed, %s', $prefix, $e->getMessage() ) );
+			}
 		}
+
+		$summary = \sprintf( 'Saved %d of %d fixed assets for office %s, %d failed.', $saved, $total, $office_code, $failed );
+
+		if ( \method_exists( WP_CLI::class, 'success' ) ) {
+			WP_CLI::success( $summary );
+		}
+	}
+
+	/**
+	 * Get remainder value from fixed asset details.
+	 *
+	 * Twinfield returns depreciation settings per regime, the generic regime is
+	 * preferred, then commercial, otherwise the first one.
+	 *
+	 * @param object $details Fixed asset details.
+	 * @return string|null
+	 */
+	private function get_remainder_value( object $details ): ?string {
+		if ( ! isset( $details->depreciationSettings ) || ! \is_array( $details->depreciationSettings ) ) {
+			return null;
+		}
+
+		$settings_by_regime = [];
+
+		foreach ( $details->depreciationSettings as $settings ) {
+			if ( ! \is_object( $settings ) ) {
+				continue;
+			}
+
+			$regime = $settings->regime ?? '';
+
+			if ( ! \array_key_exists( $regime, $settings_by_regime ) ) {
+				$settings_by_regime[ $regime ] = $settings;
+			}
+		}
+
+		$settings = $settings_by_regime['generic'] ?? $settings_by_regime['commercial'] ?? \reset( $settings_by_regime );
+
+		if ( false === $settings || ! isset( $settings->remainderValue ) ) {
+			return null;
+		}
+
+		return (string) $settings->remainderValue;
 	}
 
 	/**

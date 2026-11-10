@@ -49,8 +49,6 @@ final class FixedAssetsService {
 	 * @return GetFixedAssetsResponse
 	 */
 	public function get_assets( GetFixedAssetsRequest $request ): GetFixedAssetsResponse {
-		$base_url = '/Api';
-
 		$path = '/organisations/{organisationId}/companies/{companyId}/fixedassets/assets';
 
 		$path = \strtr(
@@ -63,11 +61,57 @@ final class FixedAssetsService {
 
 		$path .= $request->build();
 
+		$body = $this->request( $path );
+
+		return GetFixedAssetsResponse::from_json( $body );
+	}
+
+	/**
+	 * Get asset details.
+	 *
+	 * @link https://api.accounting.twinfield.com/Api/swagger/ui/index#/
+	 * @param string $organisation_id Organisation ID.
+	 * @param string $company_id      Company ID.
+	 * @param string $id              Fixed asset ID.
+	 * @return object
+	 * @throws \Exception When the request fails or the response is invalid.
+	 */
+	public function get_asset_details( string $organisation_id, string $company_id, string $id ): object {
+		$path = \strtr(
+			'/organisations/{organisationId}/companies/{companyId}/fixedassets/assets/{id}',
+			[
+				'{organisationId}' => $organisation_id,
+				'{companyId}'      => $company_id,
+				'{id}'             => \rawurlencode( $id ),
+			]
+		);
+
+		$path .= '?' . \http_build_query( [ 'fields' => '*' ] );
+
+		$body = $this->request( $path );
+
+		$data = \json_decode( $body );
+
+		if ( ! \is_object( $data ) ) {
+			throw new \Exception( 'Twinfield API returned an invalid fixed asset details response.' );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Perform a GET request on the Twinfield REST API.
+	 *
+	 * @param string $path Path relative to the API base URL, including query string.
+	 * @return string
+	 * @throws \Exception When the request fails.
+	 */
+	private function request( string $path ): string {
 		$authentication = $this->client->authenticate();
 
 		$cluster_url = $authentication->get_validation()->cluster_url;
 
-		$url = $cluster_url . $base_url . $path;
+		$url = $cluster_url . '/Api' . $path;
 
 		$response = \wp_remote_get(
 			$url,
@@ -100,8 +144,6 @@ final class FixedAssetsService {
 			throw new \Exception( $message );
 		}
 
-		$body = \wp_remote_retrieve_body( $response );
-
-		return GetFixedAssetsResponse::from_json( $body );
+		return \wp_remote_retrieve_body( $response );
 	}
 }
