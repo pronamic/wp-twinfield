@@ -1,0 +1,15 @@
+{
+	"id": "33333333-3333-4333-8333-333333333333",
+	"status": "toBeActivated",
+	"postingErrorMessage": null,
+	"code": "70002",
+	"description": "Bureau",
+	"lastDepreciatedPeriod": null,
+	"investmentDate": null,
+	"firstUseDate": null,
+	"disposeDate": null,
+	"youngestBalances": null,
+	"disposePrice": null,
+	"version": 1,
+	"groupId": null
+}

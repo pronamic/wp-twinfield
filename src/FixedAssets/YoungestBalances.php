@@ -7,12 +7,13 @@
 
 namespace Pronamic\WordPress\Twinfield\FixedAssets;
 
+use JsonSerializable;
 use Pronamic\WordPress\Twinfield\Utility\ObjectAccess;
 
 /**
  * Youngest balances class
  */
-final class YoungestBalances {
+final class YoungestBalances implements JsonSerializable {
 	/**
 	 * Net book value.
 	 *
@@ -58,5 +59,17 @@ final class YoungestBalances {
 			null !== $net_book_value ? (string) $net_book_value : null,
 			null !== $purchase_value ? (string) $purchase_value : null
 		);
+	}
+
+	/**
+	 * Serialize to JSON.
+	 *
+	 * @return mixed
+	 */
+	public function jsonSerialize(): mixed {
+		return [
+			'netBookValue'  => null === $this->net_book_value ? null : (float) $this->net_book_value,
+			'purchaseValue' => null === $this->purchase_value ? null : (float) $this->purchase_value,
+		];
 	}
 }

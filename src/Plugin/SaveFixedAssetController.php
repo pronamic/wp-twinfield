@@ -71,6 +71,8 @@ class SaveFixedAssetController {
 		 *
 		 * Example:
 		 * wp pronamic-twinfield save-office-fixed-assets --authorization=5337 --office_code=1000 --company_id=ffe2c8b3-e7f0-4793-a059-ffbfe3c154a9
+		 *
+		 * Details are only fetched for new and changed fixed assets, use `--force` to fetch all details.
 		 */
 		WP_CLI::add_command(
 			'pronamic-twinfield save-office-fixed-assets',
@@ -87,7 +89,12 @@ class SaveFixedAssetController {
 					WP_CLI::error( 'Company ID argument missing.' );
 				}
 
-				$this->save_office_fixed_assets( $assoc_args['authorization'], $assoc_args['office_code'], $assoc_args['company_id'] );
+				$this->save_office_fixed_assets(
+					$assoc_args['authorization'],
+					$assoc_args['office_code'],
+					$assoc_args['company_id'],
+					(bool) WP_CLI\Utils\get_flag_value( $assoc_args, 'force', false )
+				);
 			}
 		);
 	}
@@ -138,9 +145,10 @@ class SaveFixedAssetController {
 	 * @param string|int $authorization Authorization.
 	 * @param string     $office_code   Office code.
 	 * @param string     $company_id    Company ID.
+	 * @param bool       $force         Whether to fetch details of unchanged fixed assets too.
 	 * @return void
 	 */
-	private function save_office_fixed_assets( $authorization, $office_code, $company_id ) {
+	private function save_office_fixed_assets( $authorization, $office_code, $company_id, $force = false ) {
 		$client = $this->plugin->get_client( \get_post( $authorization ) );
 
 		$organisation = $client->get_organisation();
@@ -193,15 +201,21 @@ class SaveFixedAssetController {
 
 		$this->log( \sprintf( 'Saving %d fixed assets for office %s.', $total, $office_code ) );
 
+		$detail_versions = $this->get_detail_versions( $office_id );
+
 		$saved  = 0;
 		$failed = 0;
+
+		$details_fetched = 0;
+		$details_skipped = 0;
+		$details_failed  = 0;
 
 		foreach ( $fixed_assets as $i => $fixed_asset ) {
 			$values = [
 				'code'        => $fixed_asset->code,
 				'status'      => $fixed_asset->status,
 				'description' => $fixed_asset->description,
-				'json'        => \wp_json_encode( $fixed_asset ),
+				'list_json'   => \wp_json_encode( $fixed_asset ),
 			];
 
 			if ( null !== $fixed_asset->investment_date ) {
@@ -224,19 +238,30 @@ class SaveFixedAssetController {
 				$values['purchase_value'] = $fixed_asset->youngest_balances?->purchase_value;
 			}
 
-			$remainder_note = 'remainder value not requested (status ' . $fixed_asset->status . ')';
+			$known_version = $detail_versions[ (string) $fixed_asset->id ] ?? null;
 
-			if ( 'active' === $fixed_asset->status && null !== $fixed_asset->id ) {
+			if ( null === $fixed_asset->id ) {
+				++$details_failed;
+
+				$details_note = 'details failed: fixed asset has no ID';
+			} elseif ( ! $force && null !== $fixed_asset->version && (string) $fixed_asset->version === $known_version ) {
+				++$details_skipped;
+
+				$details_note = \sprintf( 'details skipped (version %s unchanged)', $known_version );
+			} else {
 				try {
 					$details = $fixed_assets_service->get_asset_details( $organisation_uuid, $company_id, $fixed_asset->id );
 
-					$remainder_value = $this->get_remainder_value( $details );
+					$values['detail_json']     = \wp_json_encode( $details );
+					$values['remainder_value'] = $this->get_remainder_value( $details );
 
-					$values['remainder_value'] = $remainder_value;
+					++$details_fetched;
 
-					$remainder_note = 'remainder value ' . ( $remainder_value ?? 'unknown' );
+					$details_note = 'details fetched, remainder value ' . ( $values['remainder_value'] ?? 'unknown' );
 				} catch ( \Exception $e ) {
-					$remainder_note = 'remainder value failed: ' . $e->getMessage();
+					++$details_failed;
+
+					$details_note = 'details failed: ' . $e->getMessage();
 				}
 			}
 
@@ -260,7 +285,7 @@ class SaveFixedAssetController {
 
 				++$saved;
 
-				$this->log( \sprintf( '%s: saved, net book value %s, %s.', $prefix, $values['net_book_value'] ?? 'unknown', $remainder_note ) );
+				$this->log( \sprintf( '%s: saved, net book value %s, %s.', $prefix, $values['net_book_value'] ?? 'unknown', $details_note ) );
 			} catch ( \Exception $e ) {
 				++$failed;
 
@@ -268,11 +293,53 @@ class SaveFixedAssetController {
 			}
 		}
 
-		$summary = \sprintf( 'Saved %d of %d fixed assets for office %s, %d failed.', $saved, $total, $office_code, $failed );
+		$summary = \sprintf(
+			'Saved %d of %d fixed assets for office %s, %d failed. Details: %d fetched, %d skipped, %d failed.',
+			$saved,
+			$total,
+			$office_code,
+			$failed,
+			$details_fetched,
+			$details_skipped,
+			$details_failed
+		);
 
 		if ( \method_exists( WP_CLI::class, 'success' ) ) {
 			WP_CLI::success( $summary );
 		}
+	}
+
+	/**
+	 * Get the versions of the saved fixed asset details.
+	 *
+	 * The version is read from the details instead of the list, so details that
+	 * could not be fetched are tried again during the next sync.
+	 *
+	 * @param int|string $office_id Office ID.
+	 * @return array<string, string|null> Versions by Twinfield ID.
+	 */
+	private function get_detail_versions( $office_id ): array {
+		global $wpdb;
+
+		$results = $wpdb->get_results(
+			$wpdb->prepare(
+				<<<SQL
+				SELECT
+					twinfield_id,
+					JSON_UNQUOTE( JSON_EXTRACT( detail_json, '$.version' ) ) AS version
+				FROM
+					{$wpdb->prefix}twinfield_fixed_assets
+				WHERE
+					office_id = %d
+						AND
+					detail_json IS NOT NULL
+				;
+				SQL,
+				$office_id
+			)
+		);
+
+		return \array_column( $results, 'version', 'twinfield_id' );
 	}
 
 	/**

@@ -7,12 +7,13 @@
 
 namespace Pronamic\WordPress\Twinfield\FixedAssets;
 
+use JsonSerializable;
 use Pronamic\WordPress\Twinfield\Utility\ObjectAccess;
 
 /**
  * Fixed asset class
  */
-final class FixedAsset {
+final class FixedAsset implements JsonSerializable {
 	/**
 	 * ID.
 	 *
@@ -190,7 +191,7 @@ final class FixedAsset {
 	 *
 	 * @return mixed
 	 */
-	public function jsonSerialize() {
+	public function jsonSerialize(): mixed {
 		return [
 			'id'                    => $this->id,
 			'status'                => $this->status,

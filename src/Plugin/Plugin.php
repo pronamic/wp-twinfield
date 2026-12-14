@@ -161,13 +161,15 @@ class Plugin {
 	private function install_tables() {
 		global $wpdb;
 
-		$version = '1.0.9';
+		$version = '1.1.0';
 
 		$db_version = \get_option( 'pronamic_twinfield_db_version' );
 
 		if ( $version === $db_version ) {
 			return;
 		}
+
+		$this->maybe_rename_fixed_assets_json_column();
 
 		$queries = "
 			CREATE TABLE {$wpdb->prefix}twinfield_organisations (
@@ -270,7 +272,8 @@ class Plugin {
 				net_book_value DECIMAL(15,2) DEFAULT NULL,
 				purchase_value DECIMAL(15,2) DEFAULT NULL,
 				remainder_value DECIMAL(15,2) DEFAULT NULL,
-				json LONGTEXT NOT NULL,
+				list_json LONGTEXT NOT NULL,
+				detail_json LONGTEXT DEFAULT NULL,
 				PRIMARY KEY  ( id ),
 				KEY office_id ( office_id ),
 				UNIQUE KEY twinfield_id ( office_id, twinfield_id ),
@@ -366,6 +369,32 @@ class Plugin {
 		);
 
 		\update_option( 'pronamic_twinfield_db_version', $version );
+	}
+
+	/**
+	 * Maybe rename the fixed assets `json` column to `list_json`.
+	 *
+	 * The `dbDelta()` function can't rename columns, it would add `list_json` and
+	 * leave the required `json` column behind.
+	 *
+	 * @return void
+	 */
+	private function maybe_rename_fixed_assets_json_column() {
+		global $wpdb;
+
+		$table = $wpdb->prefix . 'twinfield_fixed_assets';
+
+		if ( $table !== $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ) {
+			return;
+		}
+
+		$columns = $wpdb->get_col( "SHOW COLUMNS FROM {$wpdb->prefix}twinfield_fixed_assets" );
+
+		if ( ! \in_array( 'json', $columns, true ) || \in_array( 'list_json', $columns, true ) ) {
+			return;
+		}
+
+		$wpdb->query( "ALTER TABLE {$wpdb->prefix}twinfield_fixed_assets CHANGE json list_json LONGTEXT NOT NULL" );
 	}
 
 	/**
@@ -795,7 +824,8 @@ class Plugin {
 					'net_book_value'  => '%s',
 					'purchase_value'  => '%s',
 					'remainder_value' => '%s',
-					'json'            => '%s',
+					'list_json'       => '%s',
+					'detail_json'     => '%s',
 				]
 			)
 		);

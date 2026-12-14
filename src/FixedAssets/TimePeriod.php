@@ -7,12 +7,13 @@
 
 namespace Pronamic\WordPress\Twinfield\FixedAssets;
 
+use JsonSerializable;
 use Pronamic\WordPress\Twinfield\Utility\ObjectAccess;
 
 /**
  * Time period class
  */
-final class TimePeriod {
+final class TimePeriod implements JsonSerializable {
 	/**
 	 * Year.
 	 *
@@ -55,5 +56,17 @@ final class TimePeriod {
 			$data->get_optional( 'year' ),
 			$data->get_optional( 'periodNumber' )
 		);
+	}
+
+	/**
+	 * Serialize to JSON.
+	 *
+	 * @return mixed
+	 */
+	public function jsonSerialize(): mixed {
+		return [
+			'year'         => $this->year,
+			'periodNumber' => $this->period_number,
+		];
 	}
 }
